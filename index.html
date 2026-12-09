@@ -61,6 +61,43 @@
   footer input[type=range] { flex: 1; accent-color: var(--accent); }
   #time { min-width: 150px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
   kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+  #tabs { display: none; }
+  /* ---------- Phone layout (a separate layout, same page and engine) ----------
+     Portrait: header, video, timeline, tab bar, then one panel (Map / Patches / Settings) filling the rest.
+     Landscape phone: video and timeline on the left, tabs and panel on the right. */
+  @media (max-width: 900px), (orientation: landscape) and (max-height: 500px) {
+    body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+    header { order: 0; flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px; }
+    header .note { display: none; }
+    #status { order: 3; flex-basis: 100%; font-size: 11px; }
+    #stage { order: 1; flex: none; }
+    footer { order: 2; flex-wrap: wrap; gap: 6px; padding: 6px 10px; }
+    footer button { white-space: nowrap; padding: 8px 12px; }
+    footer input[type=range] { order: -1; flex-basis: 100%; min-height: 28px; }
+    #time { min-width: 0; flex: 1; font-size: 11px; }
+    #tabs { order: 3; display: flex; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    #tabs button { flex: 1; border: 0; border-radius: 0; background: none; padding: 10px 0; color: var(--muted);
+      border-bottom: 2px solid transparent; }
+    #tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+    #mappane, aside { order: 4; flex: 1; min-height: 0; overflow-y: auto; border: 0; }
+    #tablewrap { flex: none; overflow: visible; }
+    #mappane h2 { display: none; }
+    #map { margin-top: 8px; }
+    body:not([data-tab=settings]) aside { display: none; }
+    body[data-tab=settings] #mappane { display: none; }
+    body[data-tab=patches] #map, body[data-tab=patches] #readout { display: none; }
+    body[data-tab=map] #tablewrap { display: none; }
+    #empty .keys { display: none; }
+    #prep .bar { max-width: 80vw; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    body { display: grid; grid-template-columns: 1fr minmax(260px, 38%); grid-template-rows: auto 1fr auto;
+      grid-template-areas: "top tabs" "stage panel" "bottom panel"; }
+    #tabs { grid-area: tabs; border-top: 0; border-left: 1px solid var(--line); }
+    #mappane, aside { grid-area: panel; border-left: 1px solid var(--line); }
+    #stage { height: auto !important; }
+    #status { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -69,7 +106,7 @@
   <button id="openBtn" title="Open a video file from this device">Open video…</button>
   <input type="file" id="fileIn" accept="video/*,.mov,.mp4,.m4v" hidden>
   <div id="status"></div>
-  <span style="color:var(--muted);font-size:11px;white-space:nowrap" title="Analysis runs in your browser">Videos stay on your device</span>
+  <span class="note" style="color:var(--muted);font-size:11px;white-space:nowrap" title="Analysis runs in your browser">Videos stay on your device</span>
 </header>
 
 <aside id="side"></aside>
@@ -81,8 +118,8 @@
   </div>
   <div id="busy"></div>
   <div id="empty"><b>Open a video</b> or drop one here.<br>
-    Best: landscape, steady, camera a few metres above the water, horizon in view.<br>
-    <kbd>Space</kbd> play/pause · <kbd>←</kbd> <kbd>→</kbd> one frame · <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> one second</div>
+    Best: landscape, steady, camera a few metres above the water, horizon in view.<span class="keys"><br>
+    <kbd>Space</kbd> play/pause · <kbd>←</kbd> <kbd>→</kbd> one frame · <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> one second</span></div>
   <div id="prep"><div id="prepText">Loading…</div></div>
   <video id="vid" muted playsinline preload="auto"
     style="position:fixed;left:0;top:0;width:4px;height:4px;opacity:0.01;pointer-events:none"></video>
@@ -109,6 +146,12 @@
   <input type="range" id="scrub" min="0" max="0" value="0" step="1" disabled>
   <div id="time">–</div>
 </footer>
+
+<nav id="tabs">
+  <button data-tab="map">Map</button>
+  <button data-tab="patches">Patches</button>
+  <button data-tab="settings">Settings</button>
+</nav>
 
 <script src="engine.js"></script>
 <script>
@@ -297,6 +340,11 @@ async function requestUpdate() {
 // ---------------------------------------------------------------- drawing
 function fitScale() {
   const st = $("stage");
+  if (phonePortrait()) {
+    // Phone, upright: size the video area to the clip's shape, leaving room below for the panels.
+    const h = Math.min((st.clientWidth - 16) * S.meta.H / S.meta.W + 16, innerHeight * 0.5);
+    st.style.height = Math.max(180, Math.round(h)) + "px";
+  } else st.style.height = "";
   return Math.min((st.clientWidth - 16) / S.meta.W, (st.clientHeight - 16) / S.meta.H);
 }
 
@@ -393,7 +441,13 @@ function cssVar(n) { return getComputedStyle(document.documentElement).getProper
 function drawMap() {
   const r = S.result, m = r.map;
   const c = $("map"), dpr = window.devicePixelRatio || 1;
-  const w = $("mappane").clientWidth - 24, h = Math.round(w * m.ymax / (m.xmax - m.xmin));
+  const pane = $("mappane");
+  if (!pane.offsetParent) return;                       // hidden (phone Settings tab)
+  let w = pane.clientWidth - 24, h = Math.round(w * m.ymax / (m.xmax - m.xmin));
+  if (isPhone()) {                                      // phone: fit the map in its panel without scrolling
+    const room = pane.clientHeight - $("readout").offsetHeight - 20;
+    if (room > 80 && h > room) { w = Math.round(w * room / h); h = room; }
+  }
   c.width = w * dpr; c.height = h * dpr; c.style.width = w + "px"; c.style.height = h + "px";
   const g = c.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -465,6 +519,17 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight") { e.preventDefault(); stop(); go(S.i + (e.shiftKey ? S.meta.fps : 1)); }
 });
 window.addEventListener("resize", draw);
+// Phone tabs
+function isPhone() { return matchMedia("(max-width: 900px), (orientation: landscape) and (max-height: 500px)").matches; }
+function phonePortrait() { return isPhone() && !matchMedia("(orientation: landscape) and (max-height: 500px)").matches; }
+function setTab(t) {
+  document.body.dataset.tab = t;
+  for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === t);
+  try { localStorage.setItem("puffweb.tab", t); } catch (e) {}
+  draw();
+}
+for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => setTab(b.dataset.tab));
+setTab((() => { try { return localStorage.getItem("puffweb.tab"); } catch (e) {} })() || "map");
 
 $("openBtn").onclick = () => $("fileIn").click();
 $("fileIn").onchange = (e) => openFile(e.target.files[0]);
