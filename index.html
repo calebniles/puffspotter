@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Puff Spotter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #14181d; --panel: #1c2229; --panel2: #232a33; --line: #313a45;
+    --text: #e6eaef; --muted: #93a0ae; --accent: #4ea1ff;
+    --rough: #ff4d3d; --smooth: #3d8bff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: 290px 1fr 380px;
+    grid-template-areas: "top top top" "side stage map" "side bottom bottom"; height: 100vh; }
+  header { grid-area: top; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 14px; margin: 0 8px 0 0; font-weight: 600; white-space: nowrap; }
+  header select { min-width: 260px; max-width: 420px; }
+  #status { color: var(--muted); flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  button, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { border-color: #4a5664; }
+  button.on { background: #2b4a6e; border-color: var(--accent); }
+  aside { grid-area: side; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 4px 12px 16px; }
+  aside h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 16px 0 6px; font-weight: 600; }
+  .ctl { margin: 7px 0 9px; }
+  .ctl .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .ctl .val { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .ctl input[type=range] { width: 100%; margin: 3px 0 0; accent-color: var(--accent); }
+  .ctl .help { color: var(--muted); font-size: 11px; margin-top: 1px; }
+  .chk { display: flex; align-items: center; gap: 7px; margin: 5px 0; cursor: pointer; }
+  .chk input { accent-color: var(--accent); }
+  .swatch { display: inline-block; width: 18px; height: 0; border-top: 2px solid; vertical-align: middle; }
+  #stage { grid-area: stage; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #0d1014; }
+  #stack { position: relative; }
+  #stack canvas { position: absolute; left: 0; top: 0; }
+  #base.gray { filter: grayscale(1); }
+  #busy { position: absolute; right: 10px; top: 8px; color: var(--muted); font-size: 11px; }
+  #prep { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 10px; background: rgba(13,16,20,.85); }
+  #prep .bar { width: 320px; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
+  #prep .fill { height: 100%; width: 0; background: var(--accent); }
+  #empty { color: var(--muted); text-align: center; line-height: 1.6; }
+  #mappane { grid-area: map; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
+  #mappane h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 12px 6px; font-weight: 600; }
+  #map { display: block; margin: 0 auto; }
+  #readout { color: var(--muted); font-size: 11px; margin: 6px 12px; font-variant-numeric: tabular-nums; }
+  #tablewrap { overflow-y: auto; flex: 1; margin: 0 6px 8px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--panel); }
+  td:first-child, th:first-child { text-align: left; }
+  tr.sel td { background: #2b3644; }
+  tbody tr { cursor: pointer; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  footer { grid-area: bottom; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    background: var(--panel); border-top: 1px solid var(--line); }
+  footer input[type=range] { flex: 1; accent-color: var(--accent); }
+  #time { min-width: 150px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Puff Spotter</h1>
+  <button id="openBtn" title="Open a video file from this device">Open video…</button>
+  <input type="file" id="fileIn" accept="video/*,.mov,.mp4,.m4v" hidden>
+  <div id="status"></div>
+  <span style="color:var(--muted);font-size:11px;white-space:nowrap" title="Analysis runs in your browser">Videos stay on your device</span>
+</header>
+
+<aside id="side"></aside>
+
+<main id="stage">
+  <div id="stack">
+    <canvas id="base"></canvas>
+    <canvas id="over"></canvas>
+  </div>
+  <div id="busy"></div>
+  <div id="empty"><b>Open a video</b> or drop one here.<br>
+    Best: landscape, steady, camera a few metres above the water, horizon in view.<br>
+    <kbd>Space</kbd> play/pause · <kbd>←</kbd> <kbd>→</kbd> one frame · <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> one second</div>
+  <div id="prep"><div id="prepText">Loading…</div></div>
+  <video id="vid" muted playsinline preload="auto"
+    style="position:fixed;left:0;top:0;width:4px;height:4px;opacity:0.01;pointer-events:none"></video>
+</main>
+
+<section id="mappane">
+  <h2>Top-down map (m)</h2>
+  <canvas id="map"></canvas>
+  <div id="readout"></div>
+  <div id="tablewrap">
+    <table>
+      <thead><tr><th>Patch</th><th>Range m</th><th>Bearing °</th><th>Area m²</th><th>z</th></tr></thead>
+      <tbody id="ptable"></tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  <button id="back1s" title="Back 1 s (Shift+←)">−1 s</button>
+  <button id="back1" title="Back one frame (←)">◀︎</button>
+  <button id="play" title="Play/pause (Space)">▶︎ Play</button>
+  <button id="fwd1" title="Forward one frame (→)">▶︎</button>
+  <button id="fwd1s" title="Forward 1 s (Shift+→)">+1 s</button>
+  <input type="range" id="scrub" min="0" max="0" value="0" step="1" disabled>
+  <div id="time">–</div>
+</footer>
+
+<script src="engine.js"></script>
+<script>
+// ---------------------------------------------------------------- controls
+const PARAMS = [
+  { group: "Camera" },
+  { key: "height", label: "Camera height", unit: "m", min: 1, max: 20, step: 0.1,
+    help: "Height of the lens above the water. All distances scale with it." },
+  { key: "hfov", label: "Field of view", unit: "°", min: 40, max: 90, step: 1,
+    help: "Across the frame's long side. iPhone main camera video ≈ 65°." },
+  { group: "Detection" },
+  { key: "signal", label: "Signal", type: "select",
+    options: [["texture", "Texture (ripples)"], ["dark", "Darkness"], ["both", "Texture + darkness"]],
+    help: "What marks a puff: rougher water, darker water, or both." },
+  { key: "z", label: "Threshold", unit: "z", min: 0.3, max: 3, step: 0.1,
+    help: "How far from water at the same range a spot must be to count." },
+  { key: "min_area", label: "Smallest patch", unit: "m²", min: 0, max: 3000, step: 50,
+    help: "Patches smaller than this are ignored. Closer than 100 m the limit shrinks with the visible area (only part of a puff fits in view)." },
+  { key: "scale", label: "Patch scale", unit: "m", min: 5, max: 100, step: 1,
+    help: "Roughness and darkness are averaged over about this much water. Shrinks closer than 100 m, where the view is only a few metres wide. Smaller finds small patches but more wave noise." },
+  { key: "baseline", label: "Baseline time", unit: "s", min: 0, max: 60, step: 1,
+    help: "Each spot is compared with what water at the same distance looked like over this many seconds. 0 = this frame only (a puff that fills most of the view then looks normal)." },
+  { key: "tau", label: "Averaging time", unit: "s", min: 0, max: 5, step: 0.1,
+    help: "Waves flicker, puffs persist. 0 = this frame only." },
+  { group: "Texture" },
+  { key: "hp_sigma", label: "Ripple scale", unit: "px", min: 0.5, max: 6, step: 0.1,
+    help: "Size of detail that counts as ripple. Larger = bigger waves." },
+  { key: "tex_x", label: "Fine texture width", unit: "px", min: 0.5, max: 20, step: 0.5,
+    help: "Small sideways smoothing of ripple energy in the picture, before Patch scale averaging on the water." },
+  { key: "tex_y", label: "Fine texture height", unit: "px", min: 0.3, max: 6, step: 0.1,
+    help: "Keep small: near the horizon 1 px spans tens of metres." },
+  { key: "glint", label: "Glint clip", unit: "%ile", min: 90, max: 100, step: 0.1,
+    help: "Brightness above this percentile is capped so sun sparkle isn't roughness." },
+  { key: "lens_fix", label: "Correct lens softness at frame edges (learned over the whole clip)", type: "check" },
+  { group: "Range" },
+  { key: "rmin", label: "Nearest", unit: "m", min: 2, max: 200, step: 1 },
+  { key: "rmax", label: "Farthest", unit: "m", min: 100, max: 2000, step: 50 },
+];
+const DISPLAY = [
+  { key: "gray", label: "Greyscale video", def: false },
+  { key: "level", label: "Level the horizon", def: true },
+  { key: "rough", label: '<span class="swatch" style="border-color:var(--rough)"></span> Rough patches (puffs)', def: true },
+  { key: "smooth", label: '<span class="swatch" style="border-color:var(--smooth)"></span> Smooth patches (lulls)', def: true },
+  { key: "halo", label: "Dark edge on outlines (more contrast, looks heavier)", def: false },
+  { key: "labels", label: "Patch distance labels", def: true },
+  { key: "horizon", label: "Horizon line", def: true },
+  { key: "marks", label: "Range marks", def: true },
+  { key: "heat", label: "Score heat map on video", def: false },
+  { key: "map_heat", label: "Score heat map on top-down map", def: false },
+];
+
+const S = {
+  defaults: {}, params: {}, display: {}, videos: [],
+  engine: null, meta: null, i: 0, result: null, img: null, heatImg: null, mapHeatImg: null,
+  busy: false, pending: false, playing: false, sel: -1,
+};
+const $ = (id) => document.getElementById(id);
+
+function fmt(v, step) {
+  const d = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+  return Number(v).toFixed(d);
+}
+
+function buildSide() {
+  const side = $("side");
+  side.innerHTML = "";
+  for (const c of PARAMS) {
+    if (c.group) { side.insertAdjacentHTML("beforeend", `<h2>${c.group}</h2>`); continue; }
+    const v = S.params[c.key];
+    if (c.type === "select") {
+      side.insertAdjacentHTML("beforeend", `<div class="ctl"><div class="row"><span>${c.label}</span></div>
+        <select id="p_${c.key}" style="width:100%;margin-top:3px">${c.options.map(([k, t]) =>
+          `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+        ${c.help ? `<div class="help">${c.help}</div>` : ""}</div>`);
+      $("p_" + c.key).onchange = (e) => setParam(c.key, e.target.value);
+    } else if (c.type === "check") {
+      side.insertAdjacentHTML("beforeend", `<label class="chk"><input type="checkbox" id="p_${c.key}" ${v ? "checked" : ""}> ${c.label}</label>`);
+      $("p_" + c.key).onchange = (e) => setParam(c.key, e.target.checked);
+    } else {
+      side.insertAdjacentHTML("beforeend", `<div class="ctl"><div class="row"><span>${c.label}</span>
+        <span class="val" id="v_${c.key}">${fmt(v, c.step)} ${c.unit}</span></div>
+        <input type="range" id="p_${c.key}" min="${c.min}" max="${c.max}" step="${c.step}" value="${v}">
+        ${c.help ? `<div class="help">${c.help}</div>` : ""}</div>`);
+      $("p_" + c.key).oninput = (e) => {
+        $("v_" + c.key).textContent = `${fmt(e.target.value, c.step)} ${c.unit}`;
+        setParam(c.key, parseFloat(e.target.value));
+      };
+    }
+  }
+  side.insertAdjacentHTML("beforeend", `<div style="margin-top:10px"><button id="resetBtn">Reset to defaults</button></div>`);
+  $("resetBtn").onclick = () => { S.params = { ...S.defaults }; save(); buildSide(); requestUpdate(); };
+  side.insertAdjacentHTML("beforeend", `<h2>Display</h2>`);
+  for (const d of DISPLAY) {
+    side.insertAdjacentHTML("beforeend", `<label class="chk"><input type="checkbox" id="d_${d.key}" ${S.display[d.key] ? "checked" : ""}> ${d.label}</label>`);
+    $("d_" + d.key).onchange = (e) => {
+      S.display[d.key] = e.target.checked; save();
+      if (d.key === "heat" || d.key === "map_heat") requestUpdate(); else draw();
+    };
+  }
+  side.insertAdjacentHTML("beforeend", `<div class="ctl"><div class="row"><span>Outline width</span>
+    <span class="val" id="v_lineW">${fmt(S.display.lineW, 0.1)} px</span></div>
+    <input type="range" id="d_lineW" min="0.5" max="3" step="0.1" value="${S.display.lineW}"></div>`);
+  $("d_lineW").oninput = (e) => {
+    S.display.lineW = parseFloat(e.target.value);
+    $("v_lineW").textContent = `${fmt(S.display.lineW, 0.1)} px`;
+    save(); draw();
+  };
+}
+
+let debounce = null;
+function setParam(k, v) {
+  S.params[k] = v; save();
+  clearTimeout(debounce);
+  debounce = setTimeout(requestUpdate, 120);
+}
+
+function save() {
+  localStorage.setItem("puffweb.params", JSON.stringify(S.params));
+  localStorage.setItem("puffweb.display", JSON.stringify(S.display));
+}
+
+// ---------------------------------------------------------------- video + engine
+async function openFile(file) {
+  if (!file) return;
+  stop();
+  S.meta = null; S.result = null; S.img = null;
+  $("empty").style.display = "none";
+  $("prep").style.display = "flex"; $("prepText").textContent = `Loading ${file.name}…`;
+  try {
+    if (S.url) URL.revokeObjectURL(S.url);
+    S.url = URL.createObjectURL(file);
+    await openUrl(S.url, file.name);
+  } catch (e) {
+    $("prep").style.display = "none";
+    status("Error: " + e.message);
+  }
+}
+
+async function openUrl(url, name) {
+  S.engine = S.engine || new PuffEngine.Engine($("vid"));
+  const meta = await S.engine.load(url);
+  S.meta = { ...meta, name };
+  $("prep").style.display = "none";
+  S.i = S.startT ? Math.min(S.meta.n - 1, Math.round(S.startT * S.meta.fps)) : 0;
+  S.startT = 0;
+  const sc = $("scrub");
+  sc.max = S.meta.n - 1; sc.value = S.i; sc.disabled = false;
+  status(`${name} · ${meta.srcW}×${meta.srcH} · ${(meta.duration).toFixed(1)} s`);
+  requestUpdate();
+}
+
+function status(t) { $("status").textContent = t; }
+
+async function requestUpdate() {
+  if (!S.meta) return;
+  if (S.busy) { S.pending = true; return; }
+  S.busy = true;
+  const i = S.i, t0 = performance.now();
+  $("busy").textContent = "computing…";
+  try {
+    const res = await S.engine.analyze(i, S.params, { heat: S.display.heat, mapHeat: S.display.map_heat },
+      (msg) => { $("busy").textContent = msg; });
+    await S.engine.showFrame(i);
+    const v = $("vid");
+    S.img = await createImageBitmap(v, { resizeWidth: res.W, resizeHeight: res.H });
+    S.heatImg = res.heat ? await createImageBitmap(res.heat) : null;
+    S.mapHeatImg = res.mapHeat ? await createImageBitmap(res.mapHeat) : null;
+    S.result = res;
+    if (S.sel >= res.patches.length) S.sel = -1;
+    draw();
+    $("busy").textContent = `${res.ms} ms`;
+  } catch (e) {
+    console.error(e);
+    status("Error: " + e.message);
+    stop();
+  }
+  S.busy = false;
+  if (S.pending) { S.pending = false; requestUpdate(); return; }
+  if (S.playing) {
+    if (S.i >= S.meta.n - 1) { stop(); return; }
+    const wait = Math.max(0, 1000 / S.meta.fps - (performance.now() - t0));
+    setTimeout(() => { if (S.playing) { S.i += 1; syncScrub(); requestUpdate(); } }, wait);
+  }
+}
+
+// ---------------------------------------------------------------- drawing
+function fitScale() {
+  const st = $("stage");
+  return Math.min((st.clientWidth - 16) / S.meta.W, (st.clientHeight - 16) / S.meta.H);
+}
+
+function draw() {
+  const r = S.result;
+  if (!r || !S.img) return;
+  const sc = fitScale(), W = r.W, H = r.H;
+  const dpr = window.devicePixelRatio || 1;
+  const cw = Math.round(W * sc), ch = Math.round(H * sc);
+  $("stack").style.width = cw + "px"; $("stack").style.height = ch + "px";
+  for (const id of ["base", "over"]) {
+    const c = $(id);
+    c.width = cw * dpr; c.height = ch * dpr; c.style.width = cw + "px"; c.style.height = ch + "px";
+  }
+  const [m0, m1] = r.M, [n0, n1] = r.Minv;
+  const level = S.display.level;
+
+  // video frame
+  $("base").classList.toggle("gray", !!S.display.gray);
+  const b = $("base").getContext("2d");
+  b.setTransform(sc * dpr, 0, 0, sc * dpr, 0, 0);
+  b.fillStyle = "#0d1014"; b.fillRect(0, 0, W, H);
+  if (level) b.transform(m0[0], m1[0], m0[1], m1[1], m0[2], m1[2]);
+  b.drawImage(S.img, 0, 0, W, H);
+
+  // overlays, drawn in levelled coordinates
+  const o = $("over").getContext("2d");
+  o.setTransform(sc * dpr, 0, 0, sc * dpr, 0, 0);
+  o.clearRect(0, 0, W, H);
+  if (!level) o.transform(n0[0], n1[0], n0[1], n1[1], n0[2], n1[2]);
+  const px = 1 / sc;   // one screen pixel in frame units
+  if (S.heatImg) o.drawImage(S.heatImg, 0, 0, W, H);
+  if (S.display.horizon) {
+    o.strokeStyle = "rgba(255,210,0,.9)"; o.lineWidth = px; o.setLineDash([6 * px, 4 * px]);
+    o.beginPath(); o.moveTo(0, r.horizon); o.lineTo(W, r.horizon); o.stroke(); o.setLineDash([]);
+  }
+  if (S.display.marks) {
+    o.font = `${11 * px}px -apple-system, sans-serif`; o.textBaseline = "middle";
+    let lastV = -1e9;
+    for (const m of r.marks) {
+      if (m.v > H || m.v < r.horizon) continue;
+      o.strokeStyle = "rgba(255,255,255,.75)"; o.lineWidth = px;
+      o.beginPath(); o.moveTo(0, m.v); o.lineTo(18 * px, m.v); o.stroke();
+      if (Math.abs(m.v - lastV) > 12 * px) {
+        halo(o, `${m.R} m`, 22 * px, m.v, px);
+        lastV = m.v;
+      }
+    }
+  }
+  const placed = [];   // label boxes already drawn, to skip overlapping ones
+  r.patches.forEach((p, k) => {
+    if (!S.display[p.kind]) return;
+    const col = p.kind === "rough" ? cssVar("--rough") : cssVar("--smooth");
+    const w = S.display.lineW * (k === S.sel ? 2 : 1) * px;
+    if (S.display.halo) {
+      poly(o, p.img);
+      o.strokeStyle = "rgba(0,0,0,.5)"; o.lineWidth = w + 1.5 * px; o.stroke();
+    }
+    poly(o, p.img);
+    o.strokeStyle = col; o.lineWidth = w; o.stroke();
+    if (S.display.labels || k === S.sel) {
+      const top = p.img.reduce((a, q) => (q[1] < a[1] ? q : a), p.img[0]);
+      o.font = `${11 * px}px -apple-system, sans-serif`; o.textBaseline = "bottom";
+      const text = `${p.range} m`, tw = o.measureText(text).width, th = 12 * px;
+      const box = [top[0] - 2 * px, top[1] - 2 * px - th, top[0] + tw + 2 * px, top[1] - 2 * px];
+      const hit = placed.some((q) => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1]);
+      if (!hit || k === S.sel) {
+        halo(o, text, top[0], top[1] - 2 * px, px);
+        placed.push(box);
+      }
+    }
+  });
+
+  drawMap();
+  drawTable();
+  $("readout").textContent =
+    `horizon ${r.horizon.toFixed(0)} px · roll ${r.roll.toFixed(1)}° · pitch ${r.pitch.toFixed(1)}° · pan ${r.yaw.toFixed(1)}°`;
+  $("time").textContent = `${r.t.toFixed(1)} s / ${(S.meta.n / S.meta.fps).toFixed(1)} s · ${r.i + 1}/${r.n}`;
+}
+
+function poly(ctx, pts) {
+  ctx.beginPath();
+  pts.forEach((q, k) => (k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
+  ctx.closePath();
+}
+
+function halo(ctx, text, x, y, px) {
+  ctx.lineWidth = 3 * px; ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.strokeText(text, x, y);
+  ctx.fillStyle = "#fff"; ctx.fillText(text, x, y);
+}
+
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+
+function drawMap() {
+  const r = S.result, m = r.map;
+  const c = $("map"), dpr = window.devicePixelRatio || 1;
+  const w = $("mappane").clientWidth - 24, h = Math.round(w * m.ymax / (m.xmax - m.xmin));
+  c.width = w * dpr; c.height = h * dpr; c.style.width = w + "px"; c.style.height = h + "px";
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const X = (x) => (x - m.xmin) / (m.xmax - m.xmin) * w, Y = (y) => (m.ymax - y) / m.ymax * h;
+  g.fillStyle = "#0f1318"; g.fillRect(0, 0, w, h);
+  if (S.mapHeatImg) g.drawImage(S.mapHeatImg, 0, 0, w, h);
+  // field of view
+  const a = r.fov_half * Math.PI / 180, L = m.ymax * 2;
+  g.fillStyle = S.mapHeatImg ? "rgba(0,0,0,0)" : "rgba(78,161,255,.06)";
+  g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(-L * Math.sin(a)), Y(L * Math.cos(a)));
+  g.lineTo(X(L * Math.sin(a)), Y(L * Math.cos(a))); g.closePath(); g.fill();
+  g.strokeStyle = "rgba(78,161,255,.5)"; g.lineWidth = 1; g.stroke();
+  // range rings
+  g.font = "10px -apple-system, sans-serif"; g.textBaseline = "bottom";
+  for (const mk of r.marks) {
+    const rad = mk.R / m.ymax * h;
+    g.strokeStyle = "rgba(255,255,255,.14)"; g.beginPath(); g.arc(X(0), Y(0), rad, Math.PI, 2 * Math.PI); g.stroke();
+    g.fillStyle = "rgba(255,255,255,.45)"; g.fillText(`${mk.R}`, X(0) + 3, Y(mk.R) - 1);
+  }
+  r.patches.forEach((p, k) => {
+    if (!S.display[p.kind]) return;
+    g.beginPath();
+    p.map.forEach((q, j) => (j ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))));
+    g.closePath();
+    g.strokeStyle = p.kind === "rough" ? cssVar("--rough") : cssVar("--smooth");
+    g.lineWidth = S.display.lineW * (k === S.sel ? 2 : 1); g.stroke();
+  });
+  // boat
+  g.fillStyle = "#fff"; g.beginPath(); g.moveTo(X(0), Y(0) - 9); g.lineTo(X(0) - 5, Y(0)); g.lineTo(X(0) + 5, Y(0)); g.fill();
+}
+
+function drawTable() {
+  const tb = $("ptable");
+  const rows = S.result.patches.map((p, k) => ({ p, k })).filter(({ p }) => S.display[p.kind]);
+  tb.innerHTML = rows.map(({ p, k }) => `<tr data-k="${k}" class="${k === S.sel ? "sel" : ""}">
+    <td><span class="dot" style="background:${p.kind === "rough" ? "var(--rough)" : "var(--smooth)"}"></span>${p.kind === "rough" ? "Rough" : "Smooth"}</td>
+    <td>${p.range}</td><td>${p.bearing > 0 ? "+" : ""}${p.bearing}</td><td>${p.area.toLocaleString()}</td><td>${p.z > 0 ? "+" : ""}${p.z.toFixed(1)}</td></tr>`).join("")
+    || `<tr><td colspan="5" style="text-align:left;color:var(--muted)">No patches above the threshold.</td></tr>`;
+  tb.querySelectorAll("tr[data-k]").forEach((tr) => tr.onclick = () => {
+    const k = +tr.dataset.k; S.sel = S.sel === k ? -1 : k; draw();
+  });
+}
+
+// ---------------------------------------------------------------- transport
+function syncScrub() { $("scrub").value = S.i; }
+function go(i) {
+  if (!S.meta) return;
+  S.i = Math.min(Math.max(0, Math.round(i)), S.meta.n - 1);
+  syncScrub(); requestUpdate();
+}
+function stop() { S.playing = false; $("play").textContent = "▶︎ Play"; $("play").classList.remove("on"); }
+function togglePlay() {
+  if (!S.meta) return;
+  if (S.playing) { stop(); return; }
+  if (S.i >= S.meta.n - 1) S.i = 0;
+  S.playing = true; $("play").textContent = "❚❚ Pause"; $("play").classList.add("on");
+  requestUpdate();
+}
+$("scrub").oninput = (e) => { stop(); go(+e.target.value); };
+$("play").onclick = togglePlay;
+$("back1").onclick = () => { stop(); go(S.i - 1); };
+$("fwd1").onclick = () => { stop(); go(S.i + 1); };
+$("back1s").onclick = () => { stop(); go(S.i - (S.meta ? S.meta.fps : 10)); };
+$("fwd1s").onclick = () => { stop(); go(S.i + (S.meta ? S.meta.fps : 10)); };
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT" || (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox")) return;
+  if (e.key === " ") { e.preventDefault(); togglePlay(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); stop(); go(S.i - (e.shiftKey ? S.meta.fps : 1)); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); stop(); go(S.i + (e.shiftKey ? S.meta.fps : 1)); }
+});
+window.addEventListener("resize", draw);
+
+$("openBtn").onclick = () => $("fileIn").click();
+$("fileIn").onchange = (e) => openFile(e.target.files[0]);
+document.addEventListener("dragover", (e) => { e.preventDefault(); });
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const f = [...(e.dataTransfer.files || [])].find((x) => x.type.startsWith("video/") || /\.(mov|mp4|m4v)$/i.test(x.name));
+  if (f) openFile(f);
+});
+
+// ---------------------------------------------------------------- start
+(async () => {
+  S.defaults = { ...PuffEngine.DEFAULTS };
+  const PARAMS_VERSION = "web1";   // bump when the meaning or defaults of settings change
+  if (localStorage.getItem("puffweb.params.v") !== PARAMS_VERSION) {
+    localStorage.removeItem("puffweb.params");
+    localStorage.setItem("puffweb.params.v", PARAMS_VERSION);
+  }
+  S.params = { ...S.defaults, ...JSON.parse(localStorage.getItem("puffweb.params") || "{}") };
+  S.display = Object.fromEntries(DISPLAY.map((d) => [d.key, d.def]));
+  S.display.lineW = 1;
+  Object.assign(S.display, JSON.parse(localStorage.getItem("puffweb.display") || "{}"));
+  buildSide();
+  const q = new URLSearchParams(location.search);
+  if (q.get("t")) S.startT = parseFloat(q.get("t"));
+  if (q.get("video")) {          // a video URL on the same site, e.g. a demo clip
+    $("empty").style.display = "none";
+    $("prep").style.display = "flex";
+    try { await openUrl(q.get("video"), q.get("video").split("/").pop()); }
+    catch (e) { $("prep").style.display = "none"; status("Error: " + e.message); }
+  }
+})();
+</script>
+</body>
+</html>
